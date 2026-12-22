@@ -5,7 +5,23 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")/.." && pwd)"
+
+# Piped (curl ... | bash) or downloaded alone: no repo next to us, so fetch it and run its installer.
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ ! -f "$SCRIPT_DIR/rules/AGENTS.md" ]; then
+  case " $* " in *" --symlink "*)
+    echo "Error: --symlink needs a cloned repo. Clone it and run ./scripts/install.sh --symlink." >&2
+    exit 1 ;;
+  esac
+  TMP_REPO="$(mktemp -d)"
+  trap 'rm -rf "$TMP_REPO"' EXIT
+  echo "==> Downloading always-pnpm..."
+  curl -fsSL "${ALWAYS_PNPM_ARCHIVE:-https://github.com/youxufkhan/always-pnpm/archive/refs/heads/main.tar.gz}" \
+    | tar -xz --strip-components=1 -C "$TMP_REPO"
+  bash "$TMP_REPO/scripts/install.sh" "$@" </dev/null
+  exit
+fi
+
 INSTALL_MODE="copy"
 TARGET_ANTIGRAVITY=false
 TARGET_CLAUDE=false
@@ -185,6 +201,7 @@ if [ "$TARGET_CODEX" = true ]; then
   python3 "$SCRIPT_DIR/scripts/config_merger.py" "$HOOKS_FILE" "$CANONICAL_SCRIPT"
   add_rules "$CODEX_DIR/AGENTS.md"
   echo "  ✓ Codex configured at $CODEX_DIR"
+  echo "  ! Open Codex and run /hooks to review and trust the always-pnpm hook. Codex skips it until you do."
 fi
 
 echo ""

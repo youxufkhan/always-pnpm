@@ -60,7 +60,9 @@ fi
 echo "--- Test 4: Codex Target ---"
 HOME_CODEX="$TEST_TMP/home_codex"
 mkdir -p "$HOME_CODEX"
-HOME="$HOME_CODEX" "$SCRIPT_DIR/scripts/install.sh" --codex
+CODEX_OUT="$(HOME="$HOME_CODEX" "$SCRIPT_DIR/scripts/install.sh" --codex)"
+echo "$CODEX_OUT"
+grep -q "/hooks" <<< "$CODEX_OUT" || { echo "FAIL: Codex trust step not mentioned"; exit 1; }
 
 if [ -f "$HOME_CODEX/.codex/AGENTS.md" ] && [ -f "$HOME_CODEX/.codex/hooks.json" ] && grep -q "rewrite_npm.py" "$HOME_CODEX/.codex/hooks.json"; then
   echo "PASS: Codex installation valid"
@@ -114,6 +116,33 @@ mkdir -p "$WORK_DIR"
     echo "FAIL: --local failed"
     exit 1
   fi
+)
+
+# --- Test 8: Piped Install (curl | bash) ---
+echo "--- Test 8: Piped Install ---"
+HOME_PIPE="$TEST_TMP/home_pipe"
+mkdir -p "$HOME_PIPE" "$TEST_TMP/empty"
+tar -czf "$TEST_TMP/repo.tar.gz" --exclude=.git -C "$(dirname "$SCRIPT_DIR")" "$(basename "$SCRIPT_DIR")"
+(
+  cd "$TEST_TMP/empty"
+  export HOME="$HOME_PIPE" ALWAYS_PNPM_ARCHIVE="file://$TEST_TMP/repo.tar.gz"
+  bash -s -- --claude < "$SCRIPT_DIR/scripts/install.sh"
+  if [ -f "$HOME/.local/share/always-pnpm/scripts/rewrite_npm.py" ] && grep -q "rewrite_npm.py" "$HOME/.claude/settings.json" && [ ! -e "$HOME/.codex" ]; then
+    echo "PASS: piped install works and passes flags through"
+  else
+    echo "FAIL: piped install"
+    exit 1
+  fi
+  if bash -s -- --symlink < "$SCRIPT_DIR/scripts/install.sh"; then
+    echo "FAIL: piped --symlink must be refused"
+    exit 1
+  fi
+  echo "PASS: piped --symlink refused"
+  if ALWAYS_PNPM_ARCHIVE="file://$TEST_TMP/missing.tar.gz" bash -s -- --claude < "$SCRIPT_DIR/scripts/install.sh"; then
+    echo "FAIL: failed download must fail the install"
+    exit 1
+  fi
+  echo "PASS: failed download fails the install"
 )
 
 echo "ALL installer tests passed successfully!"

@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="assets/readme/hero.svg" alt="always-pnpm - Zero Package Redundancy. 100% Deterministic pnpm Enforcement for Antigravity, Claude Code, OpenCode, and Codex" width="100%" />
+  <img src="assets/readme/hero.svg" alt="always-pnpm - Zero Package Redundancy. Deterministic pnpm Enforcement for Antigravity, Claude Code, OpenCode, and Codex" width="100%" />
 </p>
 
 <p align="center">
   <a href="https://github.com/youxufkhan/always-pnpm/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License: MIT" /></a>
-  <a href="https://pnpm.io"><img src="https://img.shields.io/badge/pnpm-100%25%20Enforced-orange.svg?style=flat-square" alt="pnpm Enforced" /></a>
+  <a href="https://pnpm.io"><img src="https://img.shields.io/badge/pnpm-Enforced-orange.svg?style=flat-square" alt="pnpm Enforced" /></a>
   <img src="https://img.shields.io/badge/Agents-Antigravity%20%7C%20Claude%20%7C%20OpenCode%20%7C%20Codex-8b5cf6.svg?style=flat-square" alt="Supported Agents" />
   <img src="https://img.shields.io/badge/Python-3.8+-38bdf8.svg?style=flat-square" alt="Python 3.8+" />
-  <img src="https://img.shields.io/badge/Tests-Passing-10b981.svg?style=flat-square" alt="Tests Passing" />
+  <a href="https://github.com/youxufkhan/always-pnpm/actions/workflows/test.yml"><img src="https://github.com/youxufkhan/always-pnpm/actions/workflows/test.yml/badge.svg?branch=main" alt="Test status" /></a>
 </p>
 
 <p align="center">
@@ -58,6 +58,8 @@ Automatically detects which agents are installed on your system and configures a
 curl -fsSL https://raw.githubusercontent.com/youxufkhan/always-pnpm/main/scripts/install.sh | bash
 ```
 
+**Codex users:** open Codex and run `/hooks` once to review and trust the hook. Codex skips new or changed hooks until you do.
+
 ### Option 2: Target-Specific Installation
 You can explicitly target one or more agents:
 ```bash
@@ -91,7 +93,7 @@ Enforces `always-pnpm` strictly inside the current project (`.claude/`, `.openco
   <img src="assets/readme/section-matrix.svg" alt="Command Translation Matrix" width="100%" />
 </p>
 
-The zero-dependency Python engine translates all common `npm` and `npx` commands and flags:
+The zero-dependency Python engine translates common `npm` and `npx` commands and flags:
 
 | Input Command Pattern | Rewritten Output | Description |
 | :--- | :--- | :--- |
@@ -103,10 +105,14 @@ The zero-dependency Python engine translates all common `npm` and `npx` commands
 | `npm i -g <pkgs>` / `--global` | `pnpm add -g <pkgs>` | Global package install |
 | `npm install` / `npm i` (no args) | `pnpm install` | Install from lockfile |
 | `npm ci` | `pnpm install --frozen-lockfile` | CI frozen lockfile install |
+| `--omit=dev` / `--omit=optional` | `--prod` / `--no-optional` | Install flags |
+| `--save`, `--legacy-peer-deps`, `--no-audit`, `--no-fund` | *(dropped)* | Install flags pnpm rejects |
 | `npm update` / `npm up` | `pnpm update` | Update dependencies |
 | `npm uninstall <pkgs>` / `npm rm` | `pnpm remove <pkgs>` | Remove dependency |
-| `npx <cmd>` / `npm exec <cmd>` | `pnpm dlx <cmd>` | Execute package binary |
-| `npm run <script>` | `pnpm run <script>` | Execute npm script |
+| `npx <cmd>` / `npm exec <cmd>` | `pnpm exec <cmd>` | Tool installed in the project |
+| `npx <cmd>` / `npm exec <cmd>` | `pnpm dlx <cmd>` | Tool not installed in the project |
+| `npx -p <pkg> <cmd>` | `pnpm dlx --package <pkg> <cmd>` | Binary from a named package |
+| `npm run <script> -- <args>` | `pnpm run <script> <args>` | Execute npm script |
 | `npm test` / `npm t` | `pnpm test` | Test script shortcut |
 | `npm start` / `npm stop` | `pnpm start` / `pnpm stop` | Lifecycle shortcuts |
 | `npm create <template>` | `pnpm create <template>` | Scaffolding |
@@ -115,17 +121,22 @@ The zero-dependency Python engine translates all common `npm` and `npx` commands
 | `npm ls` / `npm list` | `pnpm ls` | List installed packages |
 | `npm why <pkg>` / `npm explain` | `pnpm why <pkg>` | Inspect dependency path |
 | `npm outdated` | `pnpm outdated` | Check outdated packages |
-| `npm audit` / `npm audit fix` | `pnpm audit` | Security audit |
+| `npm audit` / `npm audit fix` | `pnpm audit` / `pnpm audit --fix` | Security audit |
 | `npm cache clean --force` | `pnpm store prune` | Reclaim global disk space |
 | `npm link` / `npm unlink` | `pnpm link` / `pnpm unlink` | Link local packages |
 | `npm pack` / `npm publish` | `pnpm pack` / `pnpm publish` | Packaging & publishing |
 | `npm rebuild` | `pnpm rebuild` | Rebuild native modules |
 
 #### False-Positive Protection
-Commands where `npm` appears only as an argument or in string literals remain untouched:
+Commands where `npm` appears only as an argument, in a string, in a comment or in a heredoc body remain untouched:
 - `git commit -m "fix: npm build error"` $\rightarrow$ *unchanged*
 - `echo "install with npm"` $\rightarrow$ *unchanged*
 - `grep -r "npm" ./docs` $\rightarrow$ *unchanged*
+
+#### Known Limits
+- `npm` inside a quoted string is never rewritten, including `bash -c "npm install"` and `"$(npm root)"`.
+- `npm` behind other wrappers (`xargs npm`, `sudo -u user npm`) and `yarn` are not caught at runtime; the rules file covers those.
+- `npx` looks for the project tool before the command runs, so `npm install && npx tsc` on a fresh clone picks `pnpm dlx`.
 
 ---
 

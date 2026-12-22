@@ -1,8 +1,9 @@
 import os
 import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+import tempfile
 import unittest
-from scripts.rewrite_npm import rewrite_command_line, process_hook_payload
+from scripts.rewrite_npm import rewrite_command_line, process_hook_payload, split_shell_pipeline
 
 
 class TestRewriteNpm(unittest.TestCase):
@@ -26,14 +27,14 @@ class TestRewriteNpm(unittest.TestCase):
             ("npm up", "pnpm update"),
             ("npm prune", "pnpm prune"),
             ("npm run build", "pnpm run build"),
-            ("npm run test -- --watch", "pnpm run test -- --watch"),
+            ("npm run test -- --watch", "pnpm run test --watch"),
             ("npm test", "pnpm test"),
             ("npm t", "pnpm test"),
             ("npm start", "pnpm start"),
             ("npm stop", "pnpm stop"),
             ("npm restart", "pnpm restart"),
             ("npx rimraf dist", "pnpm dlx rimraf dist"),
-            ("npm exec prettier -- .", "pnpm dlx prettier -- ."),
+            ("npm exec prettier -- .", "pnpm dlx prettier ."),
             ("npm create vite@latest my-app", "pnpm create vite@latest my-app"),
             ("npm init vite@latest", "pnpm create vite@latest"),
             ("npm init", "pnpm init"),
@@ -118,6 +119,131 @@ class TestRewriteNpm(unittest.TestCase):
                 rewritten, changed = rewrite_command_line(cmd)
                 self.assertFalse(changed, f"Command should not be changed: {cmd}")
                 self.assertEqual(rewritten, cmd)
+
+    def check(self, cases, cwd=None):
+        for original, expected in cases:
+            with self.subTest(cmd=original):
+                self.assertEqual(rewrite_command_line(original, cwd), (expected, original != expected))
+
+    def test_redirects_and_comments_are_not_packages(self):
+        self.check([
+            ("npm install 2>&1", "pnpm install 2>&1"),
+            ("npm install 2>&1 | tail -20", "pnpm install 2>&1 | tail -20"),
+            ("npm install > log.txt", "pnpm install > log.txt"),
+            ("npm install >log.txt", "pnpm install >log.txt"),
+            ("npm install &> log.txt", "pnpm install &> log.txt"),
+            ("npm i foo 2>&1", "pnpm add foo 2>&1"),
+            ('npm i "foo@>=1 <2"', 'pnpm add "foo@>=1 <2"'),
+            ("npm install # deps", "pnpm install # deps"),
+            ("npm install --loglevel error", "pnpm install --loglevel error"),
+            ("npm install \\\n  --save-dev", "pnpm install \\\n  --save-dev"),
+            ("npm install \\\n  foo", "pnpm add \\\n  foo"),
+        ])
+
+    def test_install_flags(self):
+        self.check([
+            ("npm install --legacy-peer-deps", "pnpm install"),
+            ("npm i --legacy-peer-deps foo", "pnpm add foo"),
+            ("npm install --no-audit --no-fund", "pnpm install"),
+            ("npm ci --omit=dev", "pnpm install --frozen-lockfile --prod"),
+            ("npm install --omit dev", "pnpm install --prod"),
+            ("npm install --only=production", "pnpm install --prod"),
+            ("npm install --omit=optional", "pnpm install --no-optional"),
+            ("npm i --no-save foo", "pnpm add --no-save foo"),
+            ("npm i --save foo", "pnpm add foo"),
+            ("npm i -S foo", "pnpm add foo"),
+        ])
+
+    def test_script_separator_dropped_once(self):
+        self.check([
+            ("npm run build -- --watch", "pnpm run build --watch"),
+            ("npm test -- -t foo", "pnpm test -t foo"),
+            ("npm start -- a -- b", "pnpm start a -- b"),
+            ('npm run x "a -- b"', 'pnpm run x "a -- b"'),
+        ])
+
+    def test_npm_behind_wrappers(self):
+        self.check([
+            ("(npm install)", "(pnpm install)"),
+            ("(cd app && npm ci)", "(cd app && pnpm install --frozen-lockfile)"),
+            ("echo $(npm root)", "echo $(pnpm root)"),
+            ("echo `npm root`", "echo `pnpm root`"),
+            ("sudo npm i -g x", "sudo pnpm add -g x"),
+            ("sudo -E npm i -g x", "sudo -E pnpm add -g x"),
+            ("time npm test", "time pnpm test"),
+            ("CI=1 time npm test", "CI=1 time pnpm test"),
+            ("env CI=1 npm test", "env CI=1 pnpm test"),
+            ("if true; then npm install; fi", "if true; then pnpm install; fi"),
+            ("for d in a b; do npm test; done", "for d in a b; do pnpm test; done"),
+            ("f() { npm test; }", "f() { pnpm test; }"),
+            ("# don't break\nnpm install foo", "# don't break\npnpm add foo"),
+        ])
+
+    def test_not_commands(self):
+        for cmd in [
+            "command -v npm",
+            "which npm",
+            "arr=(npm install)",
+            "[[ $x =~ (npm|yarn) ]]",
+            "ls # then\n# npm install",
+            "npm i 'unclosed",
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(rewrite_command_line(cmd), (cmd, False))
+
+    def test_heredoc_body_is_data(self):
+        body = "npm install foo\nit's (npm) `npm i` \"x\n"
+        self.check([
+            (f"cat > README.md <<EOF\n{body}EOF", f"cat > README.md <<EOF\n{body}EOF"),
+            (f"cat <<'EOF' > a\n{body}EOF\nnpm i", f"cat <<'EOF' > a\n{body}EOF\npnpm install"),
+            (f"cat <<-EOF\n{body}\tEOF\nnpm i", f"cat <<-EOF\n{body}\tEOF\npnpm install"),
+            (f"cat <<A <<B\n{body}A\n{body}B\nnpm i", f"cat <<A <<B\n{body}A\n{body}B\npnpm install"),
+            (f"git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\" && npm test",
+             f"git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\" && pnpm test"),
+            # Not heredocs
+            ("cat <<< EOF\nnpm i\nEOF", "cat <<< EOF\npnpm install\nEOF"),
+            ("echo $((1 << 2))\nnpm i", "echo $((1 << 2))\npnpm install"),
+        ])
+
+    def test_split_is_lossless(self):
+        for cmd in ["", "a && b || c; d | e & f\n", "x 2>&1 &>y # c\nz", "(a) $(b) `c` arr=(d)",
+                    "cat <<E\nnpm i\nE\nnpm i", "a \\", "'open", "cat <<E\nno end"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual("".join(s + d for s, d in split_shell_pipeline(cmd)), cmd)
+
+    def test_npx_flags(self):
+        with tempfile.TemporaryDirectory() as empty:
+            self.check([
+                ("npx -y create-foo", "pnpm dlx create-foo"),
+                ("npx foo -y", "pnpm dlx foo -y"),
+                ("npx foo -- --bar", "pnpm dlx foo -- --bar"),
+                ("npx -p typescript tsc", "pnpm dlx --package typescript tsc"),
+                ("npx --package=typescript tsc -p .", "pnpm dlx --package=typescript tsc -p ."),
+                ("npx --no-install eslint .", "pnpm exec eslint ."),
+                ("npm exec -- eslint .", "pnpm dlx eslint ."),
+                ("npx", "pnpm dlx"),
+            ], empty)
+
+    def test_npx_prefers_local_bin(self):
+        with tempfile.TemporaryDirectory() as root:
+            for folder in ("app", "ws"):
+                os.makedirs(os.path.join(root, folder, "node_modules", ".bin"))
+                open(os.path.join(root, folder, "node_modules", ".bin", "tsc"), "w").close()
+            os.makedirs(os.path.join(root, "app", "sub"))
+            os.makedirs(os.path.join(root, "ws", "pkg"))
+            open(os.path.join(root, "ws", "pnpm-workspace.yaml"), "w").close()
+            self.check([
+                ("npx tsc --noEmit", "pnpm dlx tsc --noEmit"),
+                ("cd app && npx tsc --noEmit", "cd app && pnpm exec tsc --noEmit"),
+                ('cd "app"; npx tsc', 'cd "app"; pnpm exec tsc'),
+                ("cd app && npm exec tsc -- -v", "cd app && pnpm exec tsc -v"),
+                ("cd app && npx tsc@5", "cd app && pnpm dlx tsc@5"),
+                ("cd app && npx eslint", "cd app && pnpm dlx eslint"),
+                ("(cd app && npx tsc); npx tsc", "(cd app && pnpm exec tsc); pnpm dlx tsc"),
+                # 'pnpm exec' looks in the workspace root, but not in any other parent
+                ("cd ws/pkg && npx tsc", "cd ws/pkg && pnpm exec tsc"),
+                ("cd app/sub && npx tsc", "cd app/sub && pnpm dlx tsc"),
+            ], root)
 
     def test_hook_payload_processing(self):
         payload = {

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // install.sh substitutes the installed rewrite_npm.py path; unsubstituted means we're running from the repo.
@@ -6,7 +7,7 @@ const INSTALLED = "__ALWAYS_PNPM_SCRIPT__";
 const REWRITER_PATH = process.env.ALWAYS_PNPM_SCRIPT ||
   (INSTALLED.startsWith("__") ? fileURLToPath(new URL("../../scripts/rewrite_npm.py", import.meta.url)) : INSTALLED);
 
-export const AlwaysPnpmPlugin = async () => {
+export const AlwaysPnpmPlugin = async ({ directory = "." } = {}) => {
   return {
     "tool.execute.before": async (input, output) => {
       if (!input || !output || !output.args) return;
@@ -19,7 +20,7 @@ export const AlwaysPnpmPlugin = async () => {
           const rewritten = execFileSync(
             "python3",
             [REWRITER_PATH, "--translate", cmd],
-            { encoding: "utf8", timeout: 3000 }
+            { encoding: "utf8", timeout: 3000, cwd: resolve(directory, output.args.workdir || "") }
           ).trim();
 
           if (rewritten && rewritten !== cmd) {

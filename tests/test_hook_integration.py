@@ -4,6 +4,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import unittest
 import subprocess
 import json
+import tempfile
 
 
 class TestHookIntegration(unittest.TestCase):
@@ -67,6 +68,26 @@ class TestHookIntegration(unittest.TestCase):
             capture_output=True,
             check=True
         )
+        self.assertEqual(proc.stdout, "")
+
+    def test_payload_cwd_selects_local_tool(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "node_modules", ".bin"))
+            open(os.path.join(root, "node_modules", ".bin", "tsc"), "w").close()
+            payloads = [
+                {"tool_name": "Bash", "tool_input": {"command": "npx tsc"}, "cwd": root},
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "npx tsc", "Cwd": root}}},
+            ]
+            for payload in payloads:
+                with self.subTest(payload=payload):
+                    proc = subprocess.run([sys.executable, self.script_path], input=json.dumps(payload),
+                                          text=True, capture_output=True, check=True)
+                    self.assertIn("pnpm exec tsc", proc.stdout)
+
+    def test_heredoc_write_not_blocked(self):
+        payload = {"tool_name": "Bash", "tool_input": {"command": "cat > README.md <<EOF\nnpm install foo\nEOF"}}
+        proc = subprocess.run([sys.executable, self.script_path], input=json.dumps(payload),
+                              text=True, capture_output=True, check=True)
         self.assertEqual(proc.stdout, "")
 
     def test_cli_translate_flag_changed(self):
