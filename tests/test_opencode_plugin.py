@@ -27,21 +27,34 @@ class TestOpenCodePlugin(unittest.TestCase):
             shutil.copy(plugin_path, module)
             script = """
                 const [module, directory] = process.argv.slice(1);
-                const { AlwaysPnpmPlugin } = await import(module);
-                const hook = (await AlwaysPnpmPlugin({ directory }))["tool.execute.before"];
-                const out = [];
+                const plugin = (await import(module)).default;
+                const out = { id: plugin.id, v1: [], v2: [] };
+                const v1 = (await plugin.server({ directory }))["tool.execute.before"];
+                let v2;
+                await plugin.setup({
+                  location: { directory },
+                  tool: { hook: async (name, fn) => { if (name === "execute.before") v2 = fn; } },
+                });
                 for (const command of ["npx tsc", "npm i foo", "git status"]) {
-                  const output = { args: { command } };
-                  await hook({ tool: "bash" }, output);
-                  out.push(output.args.command);
+                  const args = { command, timeout: 5 };
+                  await v1({ tool: "bash" }, { args });
+                  out.v1.push(args);  // V1 runs its own reference, so it must change in place
+                  const event = { tool: "shell", input: Object.freeze({ command, timeout: 5 }) };
+                  await v2(event);
+                  out.v2.push(event.input);
                 }
+                const other = { tool: "read", input: { command: "npm i" } };
+                await v2(other);
+                out.other = other.input.command;
                 console.log(JSON.stringify(out));
             """
             env = {**os.environ, "ALWAYS_PNPM_SCRIPT": os.path.join(os.path.dirname(plugin_path), "..", "..", "scripts", "rewrite_npm.py")}
             proc = subprocess.run(["node", "--input-type=module", "-e", script, module, root],
                                   capture_output=True, text=True, env=env)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(json.loads(proc.stdout), ["pnpm exec tsc", "pnpm add foo", "git status"])
+            expected = [{"command": c, "timeout": 5} for c in ("pnpm exec tsc", "pnpm add foo", "git status")]
+            self.assertEqual(json.loads(proc.stdout),
+                             {"id": "always-pnpm", "v1": expected, "v2": expected, "other": "npm i"})
 
 
 if __name__ == "__main__":

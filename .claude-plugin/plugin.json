@@ -1,0 +1,10 @@
+{
+  "name": "always-pnpm",
+  "description": "Stops Claude running npm or npx in your pnpm projects: blocks the command and gives Claude the exact pnpm equivalent.",
+  "version": "1.2.0",
+  "author": { "name": "Yousuf Khan", "url": "https://github.com/youxufkhan" },
+  "homepage": "https://github.com/youxufkhan/always-pnpm",
+  "repository": "https://github.com/youxufkhan/always-pnpm",
+  "license": "MIT",
+  "keywords": ["pnpm", "npm", "npx", "hooks", "monorepo"]
+}

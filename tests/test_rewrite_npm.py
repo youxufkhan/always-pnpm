@@ -162,6 +162,28 @@ class TestRewriteNpm(unittest.TestCase):
             ('npm run x "a -- b"', 'pnpm run x "a -- b"'),
         ])
 
+    def test_workspaces(self):
+        self.check([
+            ("npm run build -w app", "pnpm --filter app run build"),
+            ("npm run build --workspace=@x/app -- --watch", "pnpm --filter @x/app run build --watch"),
+            ("npm -w app test", "pnpm --filter app test"),
+            ("npm i lodash -w a -w b", "pnpm --filter a --filter b add lodash"),
+            ("npm install -w packages/app", "pnpm --filter ./packages/app install"),
+            ("npm install -w ./packages/app", "pnpm --filter ./packages/app install"),
+            ('npm test -w "packages/app"', 'pnpm --filter ./"packages/app" test'),
+            ("npm run test --workspaces --if-present", "pnpm -r run --if-present test"),
+            ("npm test -ws", "pnpm -r test"),
+            ("npm exec -w app tsc", "pnpm --filter app exec tsc"),
+            ("npm run x -- -w app", "pnpm run x -w app"),
+        ])
+
+    def test_run_flags_go_before_script(self):
+        self.check([
+            ("npm run lint --if-present", "pnpm run --if-present lint"),
+            ("npm run build -s", "pnpm run --silent build"),
+            ("npm run build -- --silent", "pnpm run build --silent"),
+        ])
+
     def test_npm_behind_wrappers(self):
         self.check([
             ("(npm install)", "(pnpm install)"),

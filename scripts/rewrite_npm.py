@@ -25,7 +25,7 @@ REDIRECT_RE = re.compile(r"(?:\d+|&)?[<>]")
 HEREDOC_RE = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))""")
 
 # ponytail: common npm flags that take a separate value; extend when another one shows up.
-VALUE_FLAGS = {"--prefix", "--registry", "--cache", "--userconfig", "--tag", "--loglevel", "-w", "--workspace"}
+VALUE_FLAGS = {"--prefix", "--registry", "--cache", "--userconfig", "--tag", "--loglevel"}
 
 # npm install flags pnpm rejects -> pnpm equivalent (None = drop, no equivalent needed).
 INSTALL_FLAGS = {
@@ -53,6 +53,27 @@ def translate_install_flags(args):
     return out
 
 
+def take_workspaces(args):
+    """Split npm's workspace flags off args; pnpm wants them as filters in front of the subcommand."""
+    filters = ""
+    out = []
+    args = iter(args)
+    for gap, word in args:
+        if word == "--":
+            return filters, out + [(gap, word), *args]
+        name, eq, value = word.partition("=")
+        if word in ("-ws", "--workspaces"):
+            filters += " -r"
+        elif name in ("-w", "--workspace"):
+            value = value if eq else next(args, ("", ""))[1]
+            # npm also takes a folder here; pnpm only treats it as one when it starts with ./
+            is_folder = "/" in value and value.lstrip("'\"")[:1] not in ("@", ".", "/")
+            filters += " --filter " + ("./" if is_folder else "") + value
+        else:
+            out.append((gap, word))
+    return filters, out
+
+
 def has_local_bin(tool, cwd):
     """Look where 'pnpm exec' looks: the current folder, then the workspace root."""
     # shortcut: checks before the command runs, so 'npm install && npx tsc' on a fresh clone still picks dlx;
@@ -68,10 +89,9 @@ def has_local_bin(tool, cwd):
     return os.path.isfile(os.path.join(folder, "node_modules", ".bin", tool))
 
 
-def translate_tool(args, cwd):
+def translate_tool(args, cwd, local_only=False):
     """npx / npm exec: project tools run with 'pnpm exec', everything else with 'pnpm dlx'."""
     packages = ""
-    local_only = False
     while args and args[0][1].startswith("-"):
         flag = args[0][1]
         if flag in ("--no-install", "--no"):
@@ -95,6 +115,14 @@ def translate(cmd, args, cwd):
     """Return (new_head, remaining_args)."""
     if cmd == "npx":
         return translate_tool(args, cwd)
+    filters, args = take_workspaces(args)
+    if filters:
+        head, args = translate_npm(args, cwd, True)
+        return head.replace("pnpm", "pnpm" + filters, 1), args
+    return translate_npm(args, cwd)
+
+
+def translate_npm(args, cwd, in_workspace=False):
     if not args:
         return "pnpm", args
     sub = ALIAS.get(args[0][1], args[0][1])
@@ -113,14 +141,22 @@ def translate(cmd, args, cwd):
             return "pnpm create", rest
         return "pnpm init", drop_first(rest, "-y")
     if sub == "exec":
-        return translate_tool(drop_first(rest, "--"), cwd)
+        return translate_tool(drop_first(rest, "--"), cwd, in_workspace)
     if sub == "audit" and first == "fix":
         return "pnpm audit --fix", rest[1:]
     if sub == "cache" and first == "clean":
         return "pnpm store prune", drop_first(rest[1:], "--force")
     if sub in ("run", "run-script", "test", "start", "stop", "restart"):
         # npm swallows the first '--'; pnpm would hand it to the script.
-        return f"pnpm {sub}", drop_first(rest, "--")
+        # npm reads these flags anywhere before it; pnpm only before the script name.
+        head = f"pnpm {sub}"
+        words = [w for _, w in rest]
+        own = words[:words.index("--")] if "--" in words else words
+        for flag, name in (("--if-present", "--if-present"), ("--silent", "--silent"), ("-s", "--silent")):
+            if flag in own and sub in ("run", "run-script"):
+                head += " " + name
+                rest = drop_first(rest, flag)
+        return head, drop_first(rest, "--")
     return f"pnpm {sub}", rest
 
 

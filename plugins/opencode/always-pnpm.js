@@ -7,32 +7,41 @@ const INSTALLED = "__ALWAYS_PNPM_SCRIPT__";
 const REWRITER_PATH = process.env.ALWAYS_PNPM_SCRIPT ||
   (INSTALLED.startsWith("__") ? fileURLToPath(new URL("../../scripts/rewrite_npm.py", import.meta.url)) : INSTALLED);
 
-export const AlwaysPnpmPlugin = async ({ directory = "." } = {}) => {
-  return {
-    "tool.execute.before": async (input, output) => {
-      if (!input || !output || !output.args) return;
-      if (input.tool === "bash" || input.tool === "execute") {
-        const cmd = output.args.command;
-        if (!cmd || typeof cmd !== "string") return;
-        if (!cmd.includes("npm") && !cmd.includes("npx")) return;
+const SHELL_TOOLS = ["bash", "shell", "execute"];
 
-        try {
-          const rewritten = execFileSync(
-            "python3",
-            [REWRITER_PATH, "--translate", cmd],
-            { encoding: "utf8", timeout: 3000, cwd: resolve(directory, output.args.workdir || "") }
-          ).trim();
+// Returns the tool arguments with npm/npx rewritten, or the same object when there is nothing to do.
+function rewriteArgs(tool, args, directory) {
+  const cmd = args?.command;
+  if (!SHELL_TOOLS.includes(tool) || typeof cmd !== "string" || !/np[mx]/.test(cmd)) return args;
+  try {
+    const rewritten = execFileSync(
+      "python3",
+      [REWRITER_PATH, "--translate", cmd],
+      { encoding: "utf8", timeout: 3000, cwd: resolve(directory || ".", args.workdir || "") }
+    ).trim();
+    return rewritten ? { ...args, command: rewritten } : args;
+  } catch (err) {
+    // Exit 1 = nothing to rewrite. Anything else: fail open, but say so.
+    if (err.status !== 1) console.error(`always-pnpm: rewriter failed (${REWRITER_PATH}): ${err.message}`);
+    return args;
+  }
+}
 
-          if (rewritten && rewritten !== cmd) {
-            output.args.command = rewritten;
-          }
-        } catch (err) {
-          // Exit 1 = nothing to rewrite. Anything else: fail open, but say so.
-          if (err.status !== 1) console.error(`always-pnpm: rewriter failed (${REWRITER_PATH}): ${err.message}`);
-        }
-      }
-    },
-  };
+export default {
+  id: "always-pnpm",
+  // OpenCode V2
+  async setup(ctx) {
+    await ctx.tool.hook("execute.before", (event) => {
+      event.input = rewriteArgs(event.tool, event.input, ctx.location.directory);
+    });
+  },
+  // OpenCode V1 (1.18.29 or newer)
+  async server({ directory }) {
+    return {
+      "tool.execute.before": async (input, output) => {
+        // V1 keeps its own reference to args, so change it in place.
+        if (output.args) Object.assign(output.args, rewriteArgs(input.tool, output.args, directory));
+      },
+    };
+  },
 };
-
-export default AlwaysPnpmPlugin;

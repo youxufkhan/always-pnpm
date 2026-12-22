@@ -1,0 +1,12 @@
+{
+  "name": "always-pnpm",
+  "description": "Keeps coding agents on pnpm.",
+  "owner": { "name": "Yousuf Khan" },
+  "plugins": [
+    {
+      "name": "always-pnpm",
+      "source": "./",
+      "description": "Stops Claude running npm or npx in your pnpm projects: blocks the command and gives Claude the exact pnpm equivalent."
+    }
+  ]
+}

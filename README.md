@@ -10,6 +10,22 @@
   <a href="https://github.com/youxufkhan/always-pnpm/actions/workflows/test.yml"><img src="https://github.com/youxufkhan/always-pnpm/actions/workflows/test.yml/badge.svg?branch=main" alt="Test status" /></a>
 </p>
 
+**Your agent keeps typing `npm` in your pnpm repo. This hook catches it and gives the right pnpm command**, for Claude Code, Codex, OpenCode and Antigravity.
+
+<p align="center">
+  <img src="assets/readme/demo.gif" alt="Claude Code runs npm install is-odd, always-pnpm blocks it and suggests pnpm add is-odd, and Claude runs that instead" width="720" />
+</p>
+
+**Claude Code:** install the plugin inside a session (2.1.275 or newer):
+
+```
+/plugin install always-pnpm --marketplace youxufkhan/always-pnpm
+```
+
+Other agents: see [Quick Installation](#installation). Needs `python3`.
+
+It is more than a find-and-replace. `npx tsc` becomes `pnpm exec tsc`, because `pnpm dlx tsc` would download an unrelated package. `npm run build -w app` becomes `pnpm --filter app run build`. Chained commands work, and files your agent writes are left alone.
+
 <p align="center">
   <img src="assets/readme/section-why.svg" alt="Why always-pnpm?" width="100%" />
 </p>
@@ -42,21 +58,32 @@ However, AI coding agents (**Antigravity**, **Claude Code**, **OpenCode**, and *
 | Agent | Enforcement Mechanism | Hook / Plugin Type | Behavior |
 | :--- | :--- | :--- | :--- |
 | **Antigravity** | `PreToolUse` hook on `run_command` | `hooks.json` | Transparent in-place command overwrite |
-| **Claude Code** | `PreToolUse` hook on `Bash` | `settings.json` | Denies `npm` and instructs Claude with exact `pnpm` syntax |
+| **Claude Code** | `PreToolUse` hook on `Bash` | `settings.json` or plugin `hooks/hooks.json` | Denies `npm` and instructs Claude with exact `pnpm` syntax |
 | **OpenCode** | `tool.execute.before` plugin | `plugins/always-pnpm.js` | Transparent in-place command mutation |
 | **Codex** | `PreToolUse` hook on `bash` | `hooks.json` | Blocks `npm` and instructs agent with exact `pnpm` syntax |
 
 ---
 
+<a id="installation"></a>
 <p align="center">
   <img src="assets/readme/section-install.svg" alt="Quick Installation" width="100%" />
 </p>
 
-### Option 1: Universal Auto-Detect Install (Recommended)
+### Claude Code Plugin
+```bash
+claude plugin marketplace add youxufkhan/always-pnpm
+claude plugin install always-pnpm@always-pnpm
+```
+The plugin adds the hook and a pnpm skill. It does not edit your `CLAUDE.md`. Use the plugin or the script below for Claude Code, not both, or the hook runs twice.
+
+### Option 1: Universal Auto-Detect Install
 Automatically detects which agents are installed on your system and configures all of them:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/youxufkhan/always-pnpm/main/scripts/install.sh | bash
 ```
+[Read the script first](scripts/install.sh). It downloads this repo, copies the files, adds a hook to each agent's config and appends pnpm rules to its `CLAUDE.md` or `AGENTS.md`. The hook itself makes no network requests.
+
+**OpenCode:** works on V2, and on V1 from 1.18.29.
 
 **Codex users:** open Codex and run `/hooks` once to review and trust the hook. Codex skips new or changed hooks until you do.
 
@@ -87,6 +114,13 @@ Enforces `always-pnpm` strictly inside the current project (`.claude/`, `.openco
 ./scripts/install.sh --local
 ```
 
+### Uninstall
+- **Claude Code plugin:** `claude plugin uninstall always-pnpm@always-pnpm`
+- **Script install:**
+  1. Delete the `rewrite_npm.py` hook entry from `~/.claude/settings.json` and `~/.codex/hooks.json`.
+  2. Delete the "Mandatory pnpm Usage" section from `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`.
+  3. Run `rm -rf ~/.local/share/always-pnpm ~/.gemini/config/plugins/always-pnpm ~/.config/opencode/skills/always-pnpm ~/.config/opencode/plugins/always-pnpm.js`
+
 ---
 
 <p align="center">
@@ -113,6 +147,7 @@ The zero-dependency Python engine translates common `npm` and `npx` commands and
 | `npx <cmd>` / `npm exec <cmd>` | `pnpm dlx <cmd>` | Tool not installed in the project |
 | `npx -p <pkg> <cmd>` | `pnpm dlx --package <pkg> <cmd>` | Binary from a named package |
 | `npm run <script> -- <args>` | `pnpm run <script> <args>` | Execute npm script |
+| `npm <cmd> -w <name>` / `--workspaces` | `pnpm --filter <name> <cmd>` / `pnpm -r <cmd>` | Workspace commands |
 | `npm test` / `npm t` | `pnpm test` | Test script shortcut |
 | `npm start` / `npm stop` | `pnpm start` / `pnpm stop` | Lifecycle shortcuts |
 | `npm create <template>` | `pnpm create <template>` | Scaffolding |
